@@ -35,6 +35,13 @@ tests, README) and are designed to be split into independent GitHub repos.
 Full diagrams and threat model in [`docs/architecture.md`](docs/architecture.md)
 and [`docs/auth.md`](docs/auth.md).
 
+> **Roadmap — MCP integration.** A detailed implementation plan for
+> adding a parallel MCP skill server (with native MCP authorization:
+> OAuth 2.1 + RFC 8707 resource indicators) is captured in
+> [`docs/mcp_integration_plan.md`](docs/mcp_integration_plan.md). It's a
+> ready-to-execute spec — file paths, ADK API signatures, test matrix,
+> docker-compose updates, and a step-by-step rollout order.
+
 ## Quickstart
 
 ```bash
