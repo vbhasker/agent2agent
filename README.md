@@ -1,20 +1,115 @@
-# A2A SDK Demo Projects
-This repository contains example projects demonstrating the capabilities of the Agent-to-Agent (A2A) SDK. Each sub-directory is a self-contained project with its own dependencies and instructions.
+# Agent-to-Agent (A2A) — Productionized ADK Integration
 
-## Projects
+This repository contains a **production-grade A2A integration** between two
+Google ADK agents:
 
-### 1. Simple A2A Agent (`a2a_simple/`)
+* **`a2a_skill_provider/`** — the *server*. An ADK `Knowledge Assistant`
+  agent exposed over A2A protocol 0.3 with a JWT-bearer-authenticated
+  AgentCard.
+* **`a2a_orchestrator/`** — the *client*. A separate ADK orchestrator agent
+  that resolves the skill provider's `/.well-known/agent-card.json`, mints
+  short-lived signed JWTs from its private key, and delegates work via
+  `RemoteA2aAgent`.
 
-This project provides a basic example of the A2A SDK. It contains a single agent and a test client that invokes it. This is a great starting point for understanding the fundamental concepts of creating and interacting with an A2A agent.
+Both projects are self-contained (their own `pyproject.toml`, Dockerfile,
+tests, README) and are designed to be split into independent GitHub repos.
 
-**>> For setup and run instructions, see the [Simple A2A Agent README](./a2a_simple/README.md).**
+## Versions targeted
 
-### 2. Friend Scheduling Multi-Agent Demo (`a2a_friend_scheduling/`)
+| Component | Version | Why |
+|---|---|---|
+| Google ADK (Python) | **1.31.1** (April 2026) | Latest 1.31 line; ships `to_a2a()` and `RemoteA2aAgent`. |
+| a2a-sdk | **0.3.26** | The protocol version ADK 1.31 ships against. (a2a-sdk 1.0+ exists but ADK 1.31's A2A glue is wired against 0.3.) |
+| A2A protocol | **0.3.0** | Advertised in the AgentCard's `protocolVersion` field. |
+| Python | 3.11+ | |
 
-This is a more advanced example showcasing a multi-agent system. It demonstrates how a "host" agent can orchestrate a conversation between multiple "friend" agents to accomplish a goal—in this case, scheduling a meeting. This project is ideal for learning about multi-agent orchestration and communication.
+## Architecture (TL;DR)
 
-**>> For setup and run instructions, see the [Friend Scheduling README](./a2a_friend_scheduling/README.md).**
+```
+[orchestrator ADK agent]  ──signed JWT──►  [skill_provider ADK agent over A2A]
+   ▲ private key                              ▲ trusted public-key registry
+   │                                          │ + replay cache + audience check
+   └─ resolves /.well-known/agent-card.json ──┘
+```
+
+Full diagrams and threat model in [`docs/architecture.md`](docs/architecture.md)
+and [`docs/auth.md`](docs/auth.md).
+
+## Quickstart
+
+```bash
+# 0. Pre-reqs: python 3.11+, openssl, docker (optional), GOOGLE_API_KEY env.
+
+# 1. Generate a keypair for the orchestrator.
+./a2a_orchestrator/scripts/generate_keys.sh orchestrator-local ./deploy/keys
+
+# 2. Trust the orchestrator's public key on the skill provider.
+cp ./deploy/keys/orchestrator-local.pub ./deploy/trusted_issuers/
+
+# 3. Stand up both services with docker-compose.
+export GOOGLE_API_KEY=...
+docker compose up --build -d skill_provider
+docker compose run --rm orchestrator invoke "Summarize: ..."
+```
+
+Or run them locally without docker — see each project's README.
+
+## Authentication
+
+Server-to-server **signed JWT bearer (RS256)**, advertised through the
+AgentCard's `securitySchemes`:
+
+```jsonc
+"securitySchemes": {
+  "agent_jwt": {
+    "type": "http",
+    "scheme": "bearer",
+    "bearerFormat": "JWT"
+  }
+},
+"security": [{ "agent_jwt": [] }]
+```
+
+The orchestrator mints a fresh JWT per request (≤5 min lifetime, unique
+`jti`). The skill provider verifies the signature against a configured
+trusted-issuer public-key registry, validates `aud`/`exp`, and rejects
+replays. Optional mTLS layered on top. Rationale and threat coverage in
+[`docs/auth.md`](docs/auth.md).
+
+## Tests
+
+```bash
+( cd a2a_skill_provider && pytest -q )
+( cd a2a_orchestrator   && pytest -q )
+```
+
+The skill-provider test suite includes an end-to-end JWT round-trip
+(orchestrator's `JwtSigner` -> skill provider's `JwtVerifier`) plus a
+TestClient suite that hits the assembled Starlette app with valid,
+expired, replayed, audience-mismatched, and untrusted-issuer tokens.
+
+## Production hardening
+
+See [`docs/deploy.md`](docs/deploy.md). Highlights:
+
+* TLS / mTLS termination in front of the skill provider.
+* Redis-backed `ReplayCache` for multi-replica deployments.
+* Private keys from a secret manager, never baked into images.
+* Scope-based authorization on the JWT `scope` claim (reserved hook).
+* Structured logging (structlog → JSON) + metrics on auth outcomes.
+
+## Legacy demos
+
+The original learning-oriented examples remain in the tree for reference:
+
+* `a2a_simple/` — minimal "hello world" A2A agent.
+* `a2a_friend_scheduling/` — multi-agent friend-scheduling demo.
+
+These pre-date the productionized layout, are **not** authenticated, and are
+not intended for production use.
 
 ## References
-- https://github.com/google/a2a-python
-- https://github.com/google-a2a/a2a-samples/tree/main
+
+- Google ADK A2A docs: https://google.github.io/adk-docs/a2a/
+- A2A protocol: https://a2a-protocol.org/
+- a2a-python SDK: https://github.com/a2aproject/a2a-python
