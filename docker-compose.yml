@@ -1,0 +1,55 @@
+# Local production-like stack:
+#   * skill_provider listens on :8443 with JWT bearer auth
+#   * orchestrator runs an interactive chat that talks to it over the
+#     internal docker network using its private key.
+#
+# Before bringing this up:
+#   1. ./a2a_orchestrator/scripts/generate_keys.sh orchestrator-local ./deploy/keys
+#   2. cp ./deploy/keys/orchestrator-local.pub \
+#         ./deploy/trusted_issuers/orchestrator-local.pub
+#   3. export GOOGLE_API_KEY=...   (used by both services)
+#
+# Then:
+#   docker compose up --build skill_provider
+#   docker compose run --rm orchestrator invoke "summarize this passage: ..."
+
+services:
+  skill_provider:
+    build:
+      context: ./a2a_skill_provider
+    image: a2a-skill-provider:local
+    environment:
+      SKILL_PROVIDER_PUBLIC_BASE_URL: http://skill_provider:8443
+      SKILL_PROVIDER_AUTH_AUDIENCE: http://skill_provider:8443
+      SKILL_PROVIDER_AUTH_ISSUERS_DIR: /app/trusted_issuers
+      SKILL_PROVIDER_GOOGLE_API_KEY: ${GOOGLE_API_KEY:?set GOOGLE_API_KEY}
+      SKILL_PROVIDER_LOG_LEVEL: INFO
+    volumes:
+      - ./deploy/trusted_issuers:/app/trusted_issuers:ro
+    ports:
+      - "8443:8443"
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request,sys;urllib.request.urlopen('http://127.0.0.1:8443/healthz',timeout=3);sys.exit(0)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  orchestrator:
+    build:
+      context: ./a2a_orchestrator
+    image: a2a-orchestrator:local
+    depends_on:
+      skill_provider:
+        condition: service_healthy
+    environment:
+      ORCHESTRATOR_SKILL_PROVIDER_URL: http://skill_provider:8443
+      ORCHESTRATOR_SKILL_PROVIDER_AUDIENCE: http://skill_provider:8443
+      ORCHESTRATOR_CLIENT_ID: orchestrator-local
+      ORCHESTRATOR_PRIVATE_KEY_FILE: /app/keys/orchestrator-local.key
+      ORCHESTRATOR_GOOGLE_API_KEY: ${GOOGLE_API_KEY:?set GOOGLE_API_KEY}
+      ORCHESTRATOR_LOG_LEVEL: INFO
+    volumes:
+      - ./deploy/keys:/app/keys:ro
+    stdin_open: true
+    tty: true

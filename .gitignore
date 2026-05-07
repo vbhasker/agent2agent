@@ -2,3 +2,18 @@
 .venv/
 __pycache__/
 /ai_docs/
+
+# Generated key material - never commit private keys.
+deploy/keys/*
+!deploy/keys/.gitkeep
+**/keys/*.key
+**/keys/*.pem
+*.pem.key
+
+# Build artifacts
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.coverage
